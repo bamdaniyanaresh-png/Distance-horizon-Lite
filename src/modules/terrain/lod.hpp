@@ -37,5 +37,5 @@ private:
     // Experiment: does the game draw anything beyond its own render distance?
     bool m_lodTest = false;        // add a bright magenta wall outside the edge chunks
     float m_lodTestRing = 5.0f;    // chunks from the player where the wall is attached (the edge chunks)
-    float m_lodTestBlocks = 96.0f; // how many blocks outside that ring the wall stands
+    float m_lodTestBlocks = 96.0f; // how far outside that ring the wall stands (x4 blocks: 96 = 384 blocks)
 };

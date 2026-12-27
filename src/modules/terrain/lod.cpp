@@ -183,7 +183,7 @@ void emitTestWall(FaceFn original, void* tessellator, void* meshTessellator, con
     const float length = std::sqrt(dx * dx + dz * dz);
     const float dirX = length > 0.01f ? dx / length : 1.0f;
     const float dirZ = length > 0.01f ? dz / length : 0.0f;
-    const float away = g_testBlocks.load(std::memory_order_relaxed);
+    const float away = g_testBlocks.load(std::memory_order_relaxed) * 4.0f;  // slider 0..100 = 0..400 blocks
     const float baseX = std::floor(position->x) + 0.5f + dirX * away;
     const float baseZ = std::floor(position->z) + 0.5f + dirZ * away;
     const float baseY = std::floor(position->y);

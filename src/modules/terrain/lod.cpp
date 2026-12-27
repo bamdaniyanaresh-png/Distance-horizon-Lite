@@ -44,6 +44,9 @@ std::atomic<int> g_playerChunkX{0};
 std::atomic<int> g_playerChunkZ{0};
 std::atomic_bool g_havePlayer{false};
 std::atomic_bool g_rebuildPending{false};
+std::atomic_bool g_test{false};
+std::atomic<float> g_testRing{5.0f};
+std::atomic<float> g_testBlocks{96.0f};
 
 SetDirtyFn g_setDirty = nullptr;
 BlockSourceIsSolidBlockingBlockFn g_isSolidBlocking = nullptr;
@@ -158,6 +161,57 @@ BlockKind kindOf(const void* block) {
 // The face hooks: in a far chunk, some faces are simply not drawn.
 
 constexpr int kFaceDown = 0;
+constexpr int kFaceUp = 1;
+
+// TEST MODE. Tells us whether the game draws something that lies beyond its own render distance.
+// In chunks that are about at the edge of what the game loads, one bright magenta wall is added far
+// outside, built from the game's own face function and then moved into place.
+void emitTestWall(FaceFn original, void* tessellator, void* meshTessellator, const void* block,
+                  const Vec3Raw* position, const void* texture, const bedrocktools::core::terrain::Build& build) {
+    if (!g_test.load(std::memory_order_relaxed) || !g_havePlayer.load(std::memory_order_acquire)) return;
+    const BlockPosRaw chunk = build.geometry->position();
+    const float dx = static_cast<float>((chunk.x >> 4) - g_playerChunkX.load(std::memory_order_relaxed));
+    const float dz = static_cast<float>((chunk.z >> 4) - g_playerChunkZ.load(std::memory_order_relaxed));
+    const float dist = std::sqrt(dx * dx + dz * dz);
+    const float ring = g_testRing.load(std::memory_order_relaxed);
+    if (dist < ring || dist >= ring + 1.0f) return;
+
+    thread_local std::uint64_t lastSerial = 0;
+    if (lastSerial == build.serial) return;  // one wall per chunk piece
+    lastSerial = build.serial;
+
+    const float length = std::sqrt(dx * dx + dz * dz);
+    const float dirX = length > 0.01f ? dx / length : 1.0f;
+    const float dirZ = length > 0.01f ? dz / length : 0.0f;
+    const float away = g_testBlocks.load(std::memory_order_relaxed);
+    const float baseX = std::floor(position->x) + 0.5f + dirX * away;
+    const float baseZ = std::floor(position->z) + 0.5f + dirZ * away;
+    const float baseY = std::floor(position->y);
+    const float perpX = -dirZ, perpZ = dirX;
+    constexpr float halfWidth = 24.0f;
+
+    auto& mesh = static_cast<bedrocktools::sdk::Tessellator*>(meshTessellator)->meshData();
+    for (int side = 0; side < 2; ++side) {  // two quads, one facing each way, so culling cannot hide it
+        const std::size_t first = mesh.positions().size();
+        original(tessellator, meshTessellator, block, position, texture);
+        auto positions = mesh.mutablePositions();
+        auto colors = mesh.colors();
+        if (positions.size() != first + 4) return;
+        const float cx = static_cast<float>(chunk.x), cy = static_cast<float>(chunk.y), cz = static_cast<float>(chunk.z);
+        const float xs[4] = {-halfWidth, halfWidth, halfWidth, -halfWidth};
+        const float ys[4] = {-8.0f, -8.0f, 56.0f, 56.0f};
+        for (int k = 0; k < 4; ++k) {
+            const int j = side == 0 ? k : 3 - k;
+            positions[first + k] = {baseX + perpX * xs[j] - cx, baseY + ys[j] - cy, baseZ + perpZ * xs[j] - cz};
+            if (first + k < colors.size()) colors[first + k] = 0xFFFF00FFu;
+        }
+    }
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 5)
+        dbg("test wall at chunk " + std::to_string(chunk.x >> 4) + "," + std::to_string(chunk.z >> 4) + " dist="
+            + std::to_string(dist) + " base=" + std::to_string(baseX) + "," + std::to_string(baseY) + ","
+            + std::to_string(baseZ));
+}
 
 void renderFace(int face, FaceFn original, void* tessellator, void* meshTessellator, const void* block,
                 const Vec3Raw* position, const void* texture) {
@@ -168,6 +222,8 @@ void renderFace(int face, FaceFn original, void* tessellator, void* meshTessella
         original(tessellator, meshTessellator, block, position, texture);
         return;
     }
+
+    if (face == kFaceUp) emitTestWall(original, tessellator, meshTessellator, block, position, texture, *build);
 
     const int level = currentLevel(*build);
     if (level == 0) {
@@ -336,6 +392,9 @@ void LodModule::applySettings() {
     g_dist[0].store(m_lod1Chunks, std::memory_order_relaxed);
     g_dist[1].store(m_lod2Chunks, std::memory_order_relaxed);
     g_dist[2].store(m_lod3Chunks, std::memory_order_relaxed);
+    g_test.store(m_lodTest, std::memory_order_relaxed);
+    g_testRing.store(std::clamp(m_lodTestRing, 0.0f, 100.0f), std::memory_order_relaxed);
+    g_testBlocks.store(std::clamp(m_lodTestBlocks, 0.0f, 100.0f), std::memory_order_relaxed);
 }
 
 void LodModule::installHooks() {
@@ -401,6 +460,9 @@ void LodModule::loadConfig(const nlohmann::json& j) {
     if (j.contains("m_lod1Chunks")) m_lod1Chunks = j["m_lod1Chunks"].get<float>();
     if (j.contains("m_lod2Chunks")) m_lod2Chunks = j["m_lod2Chunks"].get<float>();
     if (j.contains("m_lod3Chunks")) m_lod3Chunks = j["m_lod3Chunks"].get<float>();
+    if (j.contains("m_lodTest")) m_lodTest = j["m_lodTest"].get<bool>();
+    if (j.contains("m_lodTestRing")) m_lodTestRing = j["m_lodTestRing"].get<float>();
+    if (j.contains("m_lodTestBlocks")) m_lodTestBlocks = j["m_lodTestBlocks"].get<float>();
     applySettings();
     // Changed settings only show up once the chunks are built again.
     if (enabled && m_hooked) g_rebuildPending.store(true, std::memory_order_release);
@@ -413,4 +475,7 @@ void LodModule::saveConfig(nlohmann::json& j) {
     j["m_lod1Chunks"] = m_lod1Chunks;
     j["m_lod2Chunks"] = m_lod2Chunks;
     j["m_lod3Chunks"] = m_lod3Chunks;
+    j["m_lodTest"] = m_lodTest;
+    j["m_lodTestRing"] = m_lodTestRing;
+    j["m_lodTestBlocks"] = m_lodTestBlocks;
 }

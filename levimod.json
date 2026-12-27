@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "lodlite",
+  "version": "0.1.0",
+  "minecraft_versions": [
+    "1.26.7x.X"
+  ],
+  "info": {
+    "name": "LodLite",
+    "author": "LodLite contributors",
+    "description": "Far chunks are drawn with fewer faces so a big render distance costs less.",
+    "homepage_url": "https://github.com/YOUR_NAME/LodLite",
+    "icon": "assets/icon.png",
+    "tags": [
+      "Visual",
+      "Terrain"
+    ]
+  },
+  "release_assets": {
+    "include": [
+      "*.levipack",
+      "*.so"
+    ],
+    "labels": {
+      "LodLite.levipack": "LeviPack",
+      "libLodLite.so": "Native library"
+    }
+  }
+}
